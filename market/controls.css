@@ -1,0 +1,15 @@
+.controls .scorecards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,238px),1fr));gap:12px;margin:12px 0}
+.controls .scorecards div{background:#edf6f5;border-top:3px solid var(--teal);padding:14px 16px;font-size:14px}
+.controls .scorecards div:nth-child(2){border-color:#3d66a0;background:#eef3fa}
+.controls .scorecards div:nth-child(3){border-color:var(--slate);background:#f2f5f8}
+.controls strong{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+.controls small{display:block;line-height:1.6}
+.controls h2:not(:first-child){margin-top:32px}
+.controls .scroll{max-height:none}
+@media screen and (max-width:760px){
+  #overview.controls th,#overview.controls td{padding:8px;font-size:13px}
+  #overview.controls tr{background:white}
+  #overview.controls tr:nth-child(even){background:#f7fafb}
+  #overview.controls tr>:first-child{min-width:8em;position:sticky;left:0;border-right:1px solid var(--rule)}
+  #overview.controls td:first-child{background:inherit}
+}

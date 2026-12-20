@@ -81,23 +81,22 @@ def compare_dml(
     model = "DML · " + kind
     record = {**info, "模型": model, "种子": settings.seed}
     binary = info["研究"] not in CONTINUOUS
-    try:
-        fit = dml.fit(x.to_numpy(), y, d, binary, kind, settings)
-        result.diagnostics.append({**record, **fit.diagnostics, "限制": fit.warning})
-        if binary and info["研究"] == PRIMARY and info["口径"] == "主窗口" and not repeat:
-            result.support.extend(
-                {"模型": model, **row} for row in dml.calibration(d, fit.predicted_d)
-            )
-        result.models.append({**record, **fit.estimate().record()})
-    except InsufficientData as error:
-        result.limits.append({**record, "原因": str(error)})
-        return
+    variants = [(record, None)]
     if clusters is not None:
+        variants.append(({**record, "口径": "行业整折聚类"}, clusters))
+    for entry, groups in variants:
         try:
-            estimate = fit.estimate(clusters)
-            result.models.append({**record, "口径": "行业聚类", **estimate.record()})
+            fit = dml.fit(x.to_numpy(), y, d, binary, kind, settings, clusters=groups)
+            result.diagnostics.append({**entry, **fit.diagnostics, "限制": fit.warning})
+            if binary and info["研究"] == PRIMARY and entry["口径"] == "主窗口" and not repeat:
+                result.support.extend(
+                    {"模型": model, **row} for row in dml.calibration(d, fit.predicted_d)
+                )
+            result.models.append({**entry, **fit.estimate().record()})
         except InsufficientData as error:
-            result.limits.append({**record, "口径": "行业聚类", "原因": str(error)})
+            result.limits.append({**entry, "原因": str(error)})
+            if groups is None:
+                explore = False
     if explore:
         try:
             groups = forest_groups(x, y, d, binary, settings)

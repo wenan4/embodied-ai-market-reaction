@@ -28,6 +28,8 @@ NOTICES = {
     "assisted": "v04-ai   /   AI 辅助冻结   ·   条件关联",
     "benchmark": "v04-ai   /   AI 辅助冻结   ·   基准对照",
     "diagnostics": "v04-ai   /   AI 辅助冻结   ·   折外预测",
+    "controls": "v04-ai   /   AI 辅助冻结   ·   整行业留出",
+    "risk": "v04-ai   /   AI 辅助冻结   ·   风险调整实验",
     "assisted_forest": "v04-ai   /   AI 辅助冻结   ·   森林探索",
     "audit": "样本核验  /  不含个股收益",
 }

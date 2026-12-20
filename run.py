@@ -16,6 +16,14 @@ def parse_args(argv):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("text", help="转交 A 的 run_text.py，详见 text --help")
     commands.add_parser("check", help="核对 A 的公开联调数据，详见 check --help")
+    fetch = commands.add_parser(
+        "fetch-controls", help="按公开 v2 清单联网补采截止日估值、成交量与三季报"
+    )
+    fetch.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
+    history = commands.add_parser(
+        "fetch-history", help="按公开 v2 清单联网补采长期日线、沪深 300 和中证机器人指数"
+    )
+    history.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
     compare = commands.add_parser("verify-text", help="用本机检索缓存核对 A 的语义特征与入选段落")
     compare.add_argument("--delivery", type=Path, default=DEFAULT_DELIVERY)
     compare.add_argument("--workspace", type=Path, default=DEFAULT_WORKSPACE)
@@ -35,6 +43,8 @@ def parse_args(argv):
         ("assisted", "核对 v04-ai 冻结清单，独立分析广义与人形项目阶段"),
         ("benchmark", "对照三日持有收益、沪深 300、样本等权均值与同行均值"),
         ("diagnostics", "比较三日 CAR 和业务组别的折外预测、训练折均值及特征消融"),
+        ("controls", "整行业分折，比较控制变量、特征筛选和两项预测分别选模的表现"),
+        ("risk", "固定三日 CAR 比较长期风险特征和稳健预测，另做收益基准敏感性检验"),
         ("formal", "核验证据及冻结状态后进行正式分析"),
         ("demo", "用合成数据验证全部图表和模型"),
     ]:
@@ -54,7 +64,7 @@ def parse_args(argv):
             p.add_argument(
                 "--labels", type=Path, required=True, help="含文本特征和阶段标签的私有交付目录"
             )
-        if command in ("assisted", "benchmark", "diagnostics"):
+        if command in ("assisted", "benchmark", "diagnostics", "controls", "risk"):
             p.add_argument("--labels", type=Path, required=True, help="v04-ai 私有冻结目录")
             p.add_argument("--seal", required=True, help="冻结时另行记录的 SHA256.json 文件摘要")
         if command == "forest":
@@ -66,7 +76,11 @@ def parse_args(argv):
             )
         if command in ("forest", "assisted"):
             p.add_argument("--repeats", type=int, default=50, help="森林连续分折种子个数，默认 50")
-        if command == "diagnostics":
+        if command in ("controls", "risk"):
+            p.add_argument(
+                "--supplement", type=Path, help="可选，fetch-controls 保存的本地补充目录"
+            )
+        if command in ("diagnostics", "controls", "risk"):
             p.add_argument(
                 "--repeats", type=int, default=20, help="辅助预测连续分折种子个数，默认 20"
             )
@@ -80,6 +94,16 @@ def parse_args(argv):
 
 
 def dispatch(options):
+    if options.command == "fetch-history":
+        from market.price_history import collect
+
+        collect(options.workspace / "history")
+        return
+    if options.command == "fetch-controls":
+        from market.supplement import collect
+
+        collect(options.workspace / "supplement")
+        return
     if options.command == "verify-text":
         from market.reproduction import compare_text
 

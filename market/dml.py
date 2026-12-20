@@ -7,7 +7,7 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import brier_score_loss, r2_score, root_mean_squared_error
-from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -16,6 +16,8 @@ from market.inference import InsufficientData, partial_slope
 RIDGE = "正则化"
 FOREST = "随机森林"
 LEARNERS = (RIDGE, FOREST)
+RIDGE_ALPHA = 10
+LOGISTIC_C = 0.1
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,11 @@ class Settings:
 
 def learner(kind: str, classification: bool, settings: Settings):
     if kind == RIDGE:
-        estimator = LogisticRegression(C=0.1, max_iter=2000) if classification else Ridge(alpha=10)
+        estimator = (
+            LogisticRegression(C=LOGISTIC_C, max_iter=2000)
+            if classification
+            else Ridge(alpha=RIDGE_ALPHA)
+        )
         return make_pipeline(StandardScaler(), estimator)
     if kind == FOREST:
         cls = RandomForestClassifier if classification else RandomForestRegressor
@@ -45,8 +51,19 @@ def learner(kind: str, classification: bool, settings: Settings):
     raise ValueError(f"未知学习器 {kind}")
 
 
-def folds(d: np.ndarray, binary: bool, settings: Settings):
-    """Outcome and exposure use identical splits. A company is a single observation."""
+def industry_folds(groups: np.ndarray, k: int, seed: int):
+    """Split whole industries without using returns or stage labels to assign folds."""
+    groups = np.asarray(groups)
+    if groups.ndim != 1 or pd.isna(groups).any() or any(not str(g).strip() for g in groups):
+        raise InsufficientData("行业标识缺失")
+    if len(np.unique(groups)) < k:
+        raise InsufficientData("训练样本的行业数不足以整组分折")
+    splitter = GroupKFold(n_splits=k, shuffle=True, random_state=seed)
+    return list(splitter.split(groups, groups=groups))
+
+
+def folds(d: np.ndarray, binary: bool, settings: Settings, *, clusters=None):
+    """Use the same held-out companies for both targets, optionally by industry."""
     if len(d) < 60:
         raise InsufficientData("可用公司不足 60 家")
     k = min(settings.folds, len(d) // 10)
@@ -55,6 +72,14 @@ def folds(d: np.ndarray, binary: bool, settings: Settings):
         if minority < 15:
             raise InsufficientData("较小组不足 15 家")
         k = min(k, minority // 4)
+    if clusters is not None:
+        if len(clusters) != len(d):
+            raise ValueError("行业和公司样本长度不一致")
+        split = industry_folds(clusters, k, settings.seed)
+        if len(np.unique(clusters)) < 10:
+            raise InsufficientData("有效行业簇少于 10")
+        return split
+    if binary:
         splitter = StratifiedKFold(n_splits=k, shuffle=True, random_state=settings.seed)
     else:
         splitter = KFold(n_splits=k, shuffle=True, random_state=settings.seed)
@@ -120,26 +145,43 @@ class CrossFit:
     predicted_d: np.ndarray
     diagnostics: dict
     warning: str
+    clusters: np.ndarray | None = None
 
-    def estimate(self, clusters=None):
+    def estimate(self):
         if self.warning:
             raise InsufficientData(self.warning)
-        return partial_slope(self.u, self.v, clusters)
+        return partial_slope(self.u, self.v, self.clusters)
 
 
 def fit(
-    x: np.ndarray, y: np.ndarray, d: np.ndarray, binary: bool, kind: str, settings: Settings
+    x: np.ndarray,
+    y: np.ndarray,
+    d: np.ndarray,
+    binary: bool,
+    kind: str,
+    settings: Settings,
+    *,
+    clusters: np.ndarray | None = None,
 ) -> CrossFit:
     if not all(np.isfinite(a).all() for a in (x, y, d)):
         raise ValueError("交叉拟合输入存在缺失或无穷值")
     if x.shape[1] == 0 or np.var(d) <= 1e-12:
         raise InsufficientData("控制变量或目标变量没有有效变异")
-    split = folds(d, binary, settings)
+    split = folds(d, binary, settings, clusters=clusters)
     l_hat = predict_oof(x, y, split, kind, False, settings)
     m_hat = predict_oof(x, d, split, kind, binary, settings)
+    return from_predictions(x, y, d, l_hat, m_hat, binary, len(split), clusters=clusters)
+
+
+def from_predictions(x, y, d, l_hat, m_hat, binary, k, *, clusters=None) -> CrossFit:
+    """Apply identical PLR support checks to fixed and nested out-of-fold predictions."""
+    if any(a.shape != d.shape or not np.isfinite(a).all() for a in (l_hat, m_hat)):
+        raise ValueError("折外预测不完整")
+    if binary and ((m_hat < 0) | (m_hat > 1)).any():
+        raise ValueError("阶段概率越界")
     residual = d - m_hat
     diagnostics = {
-        "折数": len(split),
+        "折数": k,
         "收益RMSE": root_mean_squared_error(y, l_hat),
         "收益R2": r2_score(y, l_hat),
         "暴露RMSE": root_mean_squared_error(d, m_hat),
@@ -158,7 +200,7 @@ def fit(
             warning = "两组倾向重叠不足"
     elif np.mean(residual**2) < 0.01:
         warning = "连续特征剩余变异过低"
-    return CrossFit(y - l_hat, residual, m_hat, diagnostics, warning)
+    return CrossFit(y - l_hat, residual, m_hat, diagnostics, warning, clusters)
 
 
 def calibration(d: np.ndarray, p: np.ndarray) -> list[dict]:
